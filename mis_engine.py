@@ -76,6 +76,7 @@ def validate_budget(b, cal=None, check_duplicates=False):
     for c in ('Revenue_Budget_INR', 'COGS_Budget_INR', 'Gross_Profit_Budget_INR'):
         n = pd.to_numeric(b[c], errors='coerce')
         if n.isna().any(): p.append(f'Sales_Budget.{c} has {int(n.isna().sum())} blank or non-numeric values')
+        elif not np.isfinite(n.to_numpy(dtype=float)).all(): p.append(f'Sales_Budget.{c} has {int((~np.isfinite(n.to_numpy(dtype=float))).sum())} non-finite values (inf / -inf)')
     if cal is not None and not p:
         miss = sorted(set(b.Month.astype(str)) - set(cal.Month.astype(str)))
         if miss: p.append(f'Sales_Budget months not found in Calendar: {miss[:5]}')

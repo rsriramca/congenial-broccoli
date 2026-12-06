@@ -210,9 +210,13 @@ def render(d):
                f'and each region carries only {ov["max_products_per_region"]} of the {ov["n_products"]} products. A region\'s result is therefore its two products\' result, and a product\'s result is its region\'s. '
                f'The two views are <b>confounded</b>: do not read a regional difference as a regional effect, or a product difference as a product effect. The data cannot separate them.</div>')
     legend_rg = '<div class="legend"><span><i class="solid"></i>Column = net revenue, INR lakh (label above); white figure inside = gross margin %. Actuals to ' + E(d['as_of']) + '</span></div>'
+    if bud: rcmd = ('python src/build_dashboard.py --input data/source/Nova_CFO_MIS_Complete_Synthetic_Dataset.xlsx --out outputs/v2\n'
+                    'python tests/test_dashboard.py          # reconciliation checks')
+    else: rcmd = ('python src/build_dashboard.py --input &lt;your actuals-only copy of the dataset&gt; --out outputs/v2-actuals\n'
+                  'python tests/test_reconciliation.py    # source and code integrity checks\n'
+                  '# Never point --out at outputs/v2 (the other dashboard) and never edit the original source file.')
     refresh = f"""<pre>pip install pandas numpy openpyxl
-python src/build_dashboard.py --input data/source/Nova_CFO_MIS_Complete_Synthetic_Dataset.xlsx --out outputs/v2
-python tests/test_dashboard.py          # reconciliation checks</pre>
+{rcmd}</pre>
 <p>To use a newer synthetic extract: place it under <code>data/</code>, first build and review the v1 MIS candidate with <code>python run_mis.py run</code> (human approval remains separate), then rerun the commands above on that file. See <code>docs/DASHBOARD_V2.md</code>.</p>"""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nova FP&A Dashboard v2</title><style>{CSS}</style></head><body><header class="hero"><div class="in"><h1>Nova Consumer Products - Executive FP&amp;A Dashboard</h1>
 <p class="sub">Actuals to {E(d["as_of"])} &middot; INR &middot; built from the v1 synthetic source data</p>
