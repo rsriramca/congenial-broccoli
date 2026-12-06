@@ -734,6 +734,13 @@ def build(inp, out, validation=None, commentary_override=None):
      ('Monthly_MIS','YoY GP % change (pp)','pp','(GP% - prior-year GP%) x 100','Percentage points'),
      ('Region / Product sheets','YTD columns','INR / %','Jan to latest actual month, current vs prior year','Latest actual month read from Calendar (Monthly_MIS!B4)'),
      ('Region / Product sheets','Revenue share','%','Item revenue / total actual revenue','')]
+    # report and control sheets (documented by their real sheet names; only sheets present in this workbook are listed)
+    rows += [('Executive_Summary','KPIs, headline observations, metric availability','Text/Number','One-page summary of actual performance and what is unavailable','Formulas referencing Monthly_MIS, Region_Performance and Product_Performance; availability table is static text'),
+     ('Region_Performance','Region, revenue, COGS, gross profit, GP %, share, YTD columns','INR / %','Actual performance by region','SUMIFS on Calc_Actuals, Status="Actual"; first table total ties to Monthly_MIS'),
+     ('Control_Checks','Check, expected, actual, difference, result','Text/Number','Workbook controls re-performed by formula (reconciliation, uniqueness, key integrity, status vs calendar)','Result PASS/FAIL; overall status in C3. Controls vary with the sheets present'),
+     ('Validation_Report','Test, method, result, evidence','Text','What was actually tested in the run that built this workbook','Written at build time; anything not listed was NOT tested'),
+     ('Automation_Readme','Section, description','Text','How the workbook is produced and its limits','Static text written at build time')]
+    if bd: rows.append(('Budget_Integrity','Findings table','Text/Number','Diagnostics on the original budget (scale, empty cells)','Static text from build time; no variance is calculated on the original budget'))
     if not hasb: rows = [r_ for r_ in rows if r_[0] != 'Sales_Budget']
     if not (bd and bd['v2']): rows = [r_ for r_ in rows if r_[0] not in ('Budget_v2_Synthetic', 'Budget_vs_Actual_v2')]   # document only sheets that exist
     for i, row in enumerate(rows):

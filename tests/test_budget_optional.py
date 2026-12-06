@@ -58,6 +58,25 @@ def test_present_but_unusable_budget_is_rejected_by_engine_load():
 def test_source_file_untouched():
     assert sha(SRC) == open(os.path.join(ROOT, 'data', 'source', 'SHA256SUMS')).read().split()[0]
 
+def _workbook(inp, root):
+    """Run the MIS on inp in a temp root and return the produced workbook path (candidate or blocked)."""
+    import glob
+    r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'run_mis.py'), 'run', '--input', inp, '--root', root], capture_output=True, text=True)
+    f = [g for g in glob.glob(os.path.join(root, 'runs', '*', '*', '*.xlsx')) if os.sep + 'input' + os.sep not in g]
+    assert f, r.stdout + r.stderr
+    return f[0]
+
+def _dict_gap(path):
+    import openpyxl
+    wb = openpyxl.load_workbook(path); named = {str(r[0]) for r in wb['Data_Dictionary'].iter_rows(min_row=5, values_only=True) if r[0]}
+    exempt = {'Data_Dictionary'}      # the dictionary does not describe itself
+    return sorted(s for s in wb.sheetnames if s not in named and s not in exempt), sorted(n for n in named if n in ('Sales_Budget', 'Budget_v2_Synthetic', 'Budget_vs_Actual_v2', 'Budget_Integrity') and n not in wb.sheetnames)
+
+def test_data_dictionary_documents_every_sheet_present_and_none_absent_in_both_modes():
+    for mode, inp in (('budget absent', ABSENT), ('budget present', SRC)):
+        undocumented, phantom = _dict_gap(_workbook(inp, os.path.join(TMP, 'dd_' + mode.replace(' ', '_'))))
+        assert not undocumented and not phantom, (mode, 'undocumented sheets:', undocumented, 'documented but missing:', phantom)
+
 if __name__ == '__main__':
     for n, f in list(globals().items()):
         if n.startswith('test_'): f(); print('PASS', n)
