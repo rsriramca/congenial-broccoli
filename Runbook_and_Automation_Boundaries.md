@@ -18,6 +18,8 @@ Limit: the record is a plain JSON file with an internal hash. It catches stale c
 python run_mis.py approve --run <run_id> --by "<name>" [--ack-warnings] [--external-ref "<ticket/email id>"]
 ```
 Hard refusals (none overridable by `--ack-warnings`): approver name blank; run not READY_FOR_APPROVAL; self-test record invalid for current code; audit chain broken or empty; `manifest.json` differs from the manifest hash logged in the audit; candidate file hash or file list differs from the manifest; unlisted files in the candidate folder; archived input differs from the hash logged at run time; code hash differs from the code that built the candidate; manifest/audit do not record READY_FOR_APPROVAL; manifest run id differs from the folder; release folder already exists.
+Actuals-only runs (no `Sales_Budget` sheet) follow the same gates; the budget-integrity warning simply does not arise. A budget sheet that is present but empty/malformed is `REJECTED_INPUT`.
+
 Only run **warnings** (budget integrity, region/product overlap, restatement) can be acknowledged with `--ack-warnings`.
 
 On success: creates `published/<latest-month>/<run_id>/` with `os.mkdir` (fails if it exists), copies the candidate files and `manifest.json`, re-verifies the copies against the manifest hashes, writes `APPROVAL.json` (approver, time, optional external reference, file hashes, input/code hashes, audit hash before approval), best-effort marks files read-only, logs the approval, appends to the hash-chained `published/release_register.jsonl`, and **only then** atomically replaces `published/LATEST.json`. On any error the partial release is removed and LATEST is untouched.
