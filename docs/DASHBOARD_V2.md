@@ -30,6 +30,7 @@ To use a newer synthetic extract: add it under `data/`, build and review the v1 
 
 ## Assumptions and limits
 - YTD uses calendar months 1-9 of 2026 vs the same months of 2025. The source calendar has no fiscal year, so calendar-year YTD is an assumption; the figures match the v1 workbook's YTD summary.
+- **Actuals-only mode:** if the source has no `Sales_Budget` sheet the dashboard is built without any budget warning or section and states "Actuals only; budget comparisons not included" (example: `outputs/v2-actuals/`). A `Sales_Budget` sheet that exists but is empty or malformed is an error (exit 2, nothing written), not an actuals-only run.
 - Figures are actuals only; forecast months and budget are excluded. Net revenue excludes GST, returns, rebates and intercompany.
 - It is a **point-in-time snapshot**. There is no live refresh, scheduling, autonomous publishing or data connection.
 - Reconciled to the v1 workbook's LibreOffice-calculated values. **Not tested in Microsoft Excel Desktop**; browser rendering was checked in Chromium only. Not production-ready.

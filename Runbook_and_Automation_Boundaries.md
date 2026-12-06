@@ -7,6 +7,12 @@ python run_mis.py run --input <dataset.xlsx> --root mis_workspace
 Needs Python 3 with pandas, numpy, openpyxl, and LibreOffice (headless recalculation). Takes about 20 seconds. Exit codes: 0 = ready for approval, 3 = blocked, 2 = input rejected.
 Steps (each written to the audit log): archive input read-only + SHA-256; reject bad schema; **check the self-test record**; build; recalculate in LibreOffice; read back all 51 controls; independent pandas recompute; error scan; restatement check against the last published release; write candidate (`candidate/`) or, if any critical gate failed, `blocked/` with a `BLOCKED_` workbook.
 
+## Single-run operation (prototype limit)
+Run **one `run_mis.py` process at a time per `--root`**. Run folders are named `<timestamp>_<input hash>`; a same-second repeat gets a `-2`, `-3` suffix, but that check-then-create step is not atomic, so two simultaneous runs are not supported (by code reading, the second should fail on folder creation rather than overwrite; not tested). If parallel or scheduled runs are ever added, the run folder must be reserved atomically first.
+
+## Dashboard sign-off (manual, separate from the workbook gates)
+`src/build_dashboard.py` is not covered by the workbook manifest, the self-test record or `approve`. Before a dashboard (`outputs/v2/` or `outputs/v2-actuals/`) is shared: (1) rebuild it from the same input as the approved workbook; (2) confirm totals equal the workbook's `Monthly_MIS` totals (`tests/test_dashboard.py` for `outputs/v2`; for an actuals-only dashboard compare `dashboard_data.json` totals to the published workbook); (3) record the SHA-256 of `Nova_FPA_Dashboard.html` and `dashboard_data.json` and the reviewer's name in the release notes. This is a manual sign-off for a prototype, not a release subsystem; the reviewer name is typed text.
+
 ## Critical gate: the self-test record
 `selftest_result.json` is bound to the **combined code hash**: SHA-256 of the two text lines `mis_engine.py:<sha256 of file>` and `run_mis.py:<sha256 of file>` (joined by a newline).
 A run is BLOCKED, and `approve` refuses, if the record is missing, unreadable, not for the current code (stale), shows any failure, has too few tests / lacks required test groups, is internally inconsistent (results hash mismatch), or is a test fixture.
@@ -18,6 +24,8 @@ Limit: the record is a plain JSON file with an internal hash. It catches stale c
 python run_mis.py approve --run <run_id> --by "<name>" [--ack-warnings] [--external-ref "<ticket/email id>"]
 ```
 Hard refusals (none overridable by `--ack-warnings`): approver name blank; run not READY_FOR_APPROVAL; self-test record invalid for current code; audit chain broken or empty; `manifest.json` differs from the manifest hash logged in the audit; candidate file hash or file list differs from the manifest; unlisted files in the candidate folder; archived input differs from the hash logged at run time; code hash differs from the code that built the candidate; manifest/audit do not record READY_FOR_APPROVAL; manifest run id differs from the folder; release folder already exists.
+Actuals-only runs (no `Sales_Budget` sheet) follow the same gates; the budget-integrity warning simply does not arise. A budget sheet that is present but empty/malformed is `REJECTED_INPUT`.
+
 Only run **warnings** (budget integrity, region/product overlap, restatement) can be acknowledged with `--ack-warnings`.
 
 On success: creates `published/<latest-month>/<run_id>/` with `os.mkdir` (fails if it exists), copies the candidate files and `manifest.json`, re-verifies the copies against the manifest hashes, writes `APPROVAL.json` (approver, time, optional external reference, file hashes, input/code hashes, audit hash before approval), best-effort marks files read-only, logs the approval, appends to the hash-chained `published/release_register.jsonl`, and **only then** atomically replaces `published/LATEST.json`. On any error the partial release is removed and LATEST is untouched.
