@@ -20,6 +20,7 @@ Not implemented: scheduling, unattended triggers, live data connections, any AI-
 """
 import argparse, datetime as dt, hashlib, json, os, platform, re, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+from pathlib import Path
 import numpy as np, openpyxl, pandas as pd
 import mis_engine as E
 
@@ -105,10 +106,26 @@ def verify_audit(path):
     if n == 0: return False, 'audit log is empty'
     return True, prev
 
+def find_soffice():
+    # Standard Windows installs do not necessarily add LibreOffice to PATH.
+    windows = platform.system() == 'Windows'
+    if windows:
+        for name in ('ProgramW6432', 'ProgramFiles', 'ProgramFiles(x86)'):
+            base = os.environ.get(name)
+            if base and os.path.isabs(base):
+                exe = os.path.join(base, 'LibreOffice', 'program', 'soffice.exe')
+                if os.path.isfile(exe):
+                    return exe
+    exe = shutil.which('soffice.exe' if windows else 'soffice')
+    if exe:
+        return os.path.abspath(exe)
+    raise FileNotFoundError('LibreOffice (soffice) was not found; install it or add it to PATH')
+
 def recalc(src, outdir):
+    exe = find_soffice()
     os.makedirs(outdir, exist_ok=True); prof = tempfile.mkdtemp(prefix='nova_lo_')
     try:
-        subprocess.run(['soffice', f'-env:UserInstallation=file://{prof}', '--headless', '--calc', '--convert-to', 'xlsx', '--outdir', outdir, src],
+        subprocess.run([exe, f'-env:UserInstallation={Path(prof).resolve().as_uri()}', '--headless', '--calc', '--convert-to', 'xlsx', '--outdir', outdir, src],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=280, check=True)
     finally: shutil.rmtree(prof, ignore_errors=True)
     p = os.path.join(outdir, os.path.basename(src))
@@ -116,7 +133,7 @@ def recalc(src, outdir):
     return p
 
 def lo_version():
-    try: return subprocess.run(['soffice', '--version'], capture_output=True, text=True, timeout=60).stdout.strip()
+    try: return subprocess.run([find_soffice(), '--version'], capture_output=True, text=True, timeout=60).stdout.strip()
     except Exception: return 'unknown'
 
 # ----------------------------------------------------------------------------- reading + independent verification
