@@ -33,6 +33,7 @@ The original v1 files remain at the repository root intentionally, preserving th
 
 - The repository contains synthetic, non-sensitive example material only.
 - The original budget remains unchanged.
+- The budget is optional: remove the `Sales_Budget` sheet from a dataset copy to get an actuals-only run (workbook and `outputs/v2-actuals/` dashboard). A budget sheet that is present but empty or malformed is rejected, not ignored.
 - Budget-versus-actual comparability is unresolved; any `Budget_v2_Synthetic` output is illustrative only, not an approved budget.
 - The documentation records automated checks, but it does not claim Microsoft Excel Desktop testing, scheduled refresh, live-data integration, unattended execution, or autonomous publication.
 

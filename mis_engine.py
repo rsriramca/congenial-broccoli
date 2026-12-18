@@ -57,6 +57,34 @@ def title(ws, t, sub):
 def widths(ws, ws_w):
     for k, v in ws_w.items(): ws.column_dimensions[k].width = v
 
+# ------------------------------------------------------------------ budget is OPTIONAL: absent sheet = actuals-only run; present-but-unusable sheet = rejected
+BUDGET_COLS = ['Month','Region','Category','Scenario','Revenue_Budget_INR','COGS_Budget_INR','Gross_Profit_Budget_INR']
+SCOPE_DISCLOSURE = 'Actuals only; budget comparisons not included'
+
+def validate_budget(b, cal=None, check_duplicates=False):
+    """Problems with a Sales_Budget sheet that is PRESENT (returns a list; empty = usable).
+    A missing sheet is a legitimate actuals-only run and is never passed here. A sheet that exists but is empty or malformed must NOT
+    fall back to actuals-only silently. Duplicate Month|Region|Category keys and budget months missing from Calendar are caught by the workbook controls
+    in the MIS run (status BLOCKED); the dashboard builder has no controls, so it passes cal and check_duplicates=True."""
+    if list(b.columns[:len(BUDGET_COLS)]) != BUDGET_COLS:
+        return [f'Sales_Budget columns must start with {BUDGET_COLS} in this order (found {list(b.columns)}). Fix the sheet, or remove it to run actuals-only.']
+    if len(b) == 0:
+        return ['Sales_Budget sheet is present but has no data rows. Remove the sheet to run actuals-only, or supply the budget rows.']
+    p = []
+    for c in ('Month', 'Region', 'Category'):
+        if b[c].isna().any() or (b[c].astype(str).str.strip() == '').any(): p.append(f'Sales_Budget.{c} has blank cells')
+    for c in ('Revenue_Budget_INR', 'COGS_Budget_INR', 'Gross_Profit_Budget_INR'):
+        n = pd.to_numeric(b[c], errors='coerce')
+        if n.isna().any(): p.append(f'Sales_Budget.{c} has {int(n.isna().sum())} blank or non-numeric values')
+        elif not np.isfinite(n.to_numpy(dtype=float)).all(): p.append(f'Sales_Budget.{c} has {int((~np.isfinite(n.to_numpy(dtype=float))).sum())} non-finite values (inf / -inf)')
+    if cal is not None and not p:
+        miss = sorted(set(b.Month.astype(str)) - set(cal.Month.astype(str)))
+        if miss: p.append(f'Sales_Budget months not found in Calendar: {miss[:5]}')
+    if check_duplicates and not p:
+        d = int(b.duplicated(['Month', 'Region', 'Category']).sum())
+        if d: p.append(f'Sales_Budget has {d} duplicate Month|Region|Category rows')
+    return p
+
 # ------------------------------------------------------------------ load + schema validation
 def load(path):
     x = pd.read_excel(path, sheet_name=None)
@@ -67,6 +95,9 @@ def load(path):
     s = x['Sales_Transactions']
     bad = set(s.Status.dropna().unique()) - {'Actual','Forecast'}
     if bad: die(f'Unexpected Status values in Sales_Transactions: {bad}')
+    if 'Sales_Budget' in x:
+        probs = validate_budget(x['Sales_Budget'])   # months/duplicates are left to the workbook controls (BLOCKED), as before
+        if probs: die('; '.join(probs))
     return x
 
 def source_baselines(x):
@@ -210,7 +241,7 @@ def check_commentary(text, pack):
 
 # ------------------------------------------------------------------ workbook build
 def build(inp, out, validation=None, commentary_override=None):
-    x = load(inp); base = source_baselines(x); fx = pandas_facts(x); ef = extra_facts(x, fx); bd = budget_diagnostics(x, fx)
+    x = load(inp); base = source_baselines(x); fx = pandas_facts(x); ef = extra_facts(x, fx); bd = budget_diagnostics(x, fx); hasb = 'Sales_Budget' in x
     wb = Workbook(); wb.remove(wb.active)
     sheets = ['Executive_Summary','Monthly_MIS','Region_Performance','Product_Performance'] + (['Budget_vs_Actual_v2'] if (bd and bd['v2']) else []) + (['Budget_Integrity'] if bd else []) + (['Budget_v2_Synthetic'] if (bd and bd['v2']) else []) + ['Control_Checks','Validation_Report',
               'Data_Dictionary','Automation_Readme','Calc_Actuals','Sales_Transactions','Product_Master','Customer_Master','Calendar']
@@ -259,7 +290,7 @@ def build(inp, out, validation=None, commentary_override=None):
     for c in range(1, 24): ws.column_dimensions[L(c)].width = 16
 
     # ---- Monthly_MIS
-    mw = W['Monthly_MIS']; title(mw, 'Monthly Sales & Profitability MIS - Actuals only', 'Nova Consumer Products (synthetic). INR. Net revenue excludes GST, returns, rebates and intercompany (per source README). Forecast and budget are excluded.')
+    mw = W['Monthly_MIS']; title(mw, 'Monthly Sales & Profitability MIS - Actuals only', 'Nova Consumer Products (synthetic). INR. Net revenue excludes GST, returns, rebates and intercompany (per source README). ' + ('Forecast and budget are excluded.' if hasb else 'Forecast is excluded. ' + SCOPE_DISCLOSURE + '.'))
     for i, (lab, fm) in enumerate([('Latest actual month (from Calendar)', f'=LOOKUP(2,1/({CAL("E")}="Actual"),{CAL("A")})'),
                                    ('Latest actual year','=VALUE(LEFT(B4,4))'), ('Latest actual month no.','=VALUE(RIGHT(B4,2))')]):
         put(mw, 4+i, 1, lab, font=fbb, fill=gfill); put(mw, 4+i, 2, fm, font=fb)
@@ -641,6 +672,8 @@ def build(inp, out, validation=None, commentary_override=None):
     if bd:
         es['A3'] = ('="Budget: original Sales_Budget is "&TEXT(Budget_Integrity!B5,"0.0")&"x actual revenue and is NOT used. Illustrative variance only against SYNTHETIC v2 (unapproved) - see Budget_vs_Actual_v2 / Budget_Integrity."' if bd['v2'] else '="Budget: original Sales_Budget is "&TEXT(Budget_Integrity!B5,"0.0")&"x actual revenue - see Budget_Integrity."')
         es['A3'].font = Font(name=F, size=10, bold=True, color='C00000')
+    elif not hasb:
+        es['A3'] = SCOPE_DISCLOSURE; es['A3'].font = Font(name=F, size=10, italic=True, color='595959')
     es.cell(19, 1, 'Metric availability').font = fbb
     hdr(es, 20, ['Metric','Status','Reason / note'])
     unav = [('Monthly net revenue, COGS, gross profit, GP %','Available','Derived from Sales_Transactions (Actual rows).'),
@@ -651,6 +684,7 @@ def build(inp, out, validation=None, commentary_override=None):
             ('Product-level budget','UNAVAILABLE','Budget is by Month x Region x Category only.'),
             ('Region vs product attribution','LIMITED' if ef['confounded'] else 'Available','Each product sells in one region only in this source, so regional and product effects overlap.' if ef['confounded'] else 'Products sell in several regions.'),
             ('Operating profit / EBITDA','OUT OF DAY-1 SCOPE','Opex exists in source but no allocation basis to sales dimensions was provided.')]
+    if not hasb: unav = [u for u in unav if not u[0].startswith(('Budget variance', 'Product-level budget'))]
     for i, (a, s_, n_) in enumerate(unav):
         r = 21+i; put(es, r, 1, a, al=wrap); put(es, r, 2, s_, font=fbb, al=wrap); put(es, r, 3, n_, al=wrap); es.row_dimensions[r].height = 44
     widths(es, {'A':44,'B':26,'C':96})
@@ -701,6 +735,15 @@ def build(inp, out, validation=None, commentary_override=None):
      ('Monthly_MIS','YoY GP % change (pp)','pp','(GP% - prior-year GP%) x 100','Percentage points'),
      ('Region / Product sheets','YTD columns','INR / %','Jan to latest actual month, current vs prior year','Latest actual month read from Calendar (Monthly_MIS!B4)'),
      ('Region / Product sheets','Revenue share','%','Item revenue / total actual revenue','')]
+    # report and control sheets (documented by their real sheet names; only sheets present in this workbook are listed)
+    rows += [('Executive_Summary','KPIs, headline observations, metric availability','Text/Number','One-page summary of actual performance and what is unavailable','Formulas referencing Monthly_MIS, Region_Performance and Product_Performance; availability table is static text'),
+     ('Region_Performance','Region, revenue, COGS, gross profit, GP %, share, YTD columns','INR / %','Actual performance by region','SUMIFS on Calc_Actuals, Status="Actual"; first table total ties to Monthly_MIS'),
+     ('Control_Checks','Check, expected, actual, difference, result','Text/Number','Workbook controls re-performed by formula (reconciliation, uniqueness, key integrity, status vs calendar)','Result PASS/FAIL; overall status in C3. Controls vary with the sheets present'),
+     ('Validation_Report','Test, method, result, evidence','Text','What was actually tested in the run that built this workbook','Written at build time; anything not listed was NOT tested'),
+     ('Automation_Readme','Section, description','Text','How the workbook is produced and its limits','Static text written at build time')]
+    if bd: rows.append(('Budget_Integrity','Findings table','Text/Number','Diagnostics on the original budget (scale, empty cells)','Static text from build time; no variance is calculated on the original budget'))
+    if not hasb: rows = [r_ for r_ in rows if r_[0] != 'Sales_Budget']
+    if not (bd and bd['v2']): rows = [r_ for r_ in rows if r_[0] not in ('Budget_v2_Synthetic', 'Budget_vs_Actual_v2')]   # document only sheets that exist
     for i, row in enumerate(rows):
         for j, v in enumerate(row): put(dd, 5+i, 1+j, v, al=wrap)
     widths(dd, {'A':22,'B':36,'C':14,'D':48,'E':64})
@@ -718,6 +761,12 @@ def build(inp, out, validation=None, commentary_override=None):
      ('Dependencies', 'Python 3, pandas, numpy, openpyxl, LibreOffice (headless recalculation). Excel Desktop is NOT used by the pipeline.'),
      ('What is NOT implemented', 'No scheduling, no unattended trigger, no live data connection, no email/distribution, no authenticated approver identity, no cryptographic signing, no external audit anchoring (optional manual step only). The commentary is rule-based text generated from verified facts (an externally written commentary can be supplied with --commentary-file and is checked against the fact pack); no AI model is called by the script. Variance on an original budget is not implemented (only the flagged-budget v2 path). Behaviour in desktop Excel is untested (see Validation_Report).'),
      ('Limitations', 'Commentary and the Budget_Integrity findings table are static text from build time. Revenue excludes GST, returns, rebates and intercompany. The number-grounding check validates magnitudes, not direction or causal wording. Synthetic data only; causes of trends cannot be derived from the dataset.')]
+    if not hasb:   # actuals-only run: no budget wording except the one approved scope disclosure
+        sections = [(a, t.replace('Forecast and Budget never enter any actual figure.', 'Forecast never enters any actual figure.')
+                      .replace('Warnings (budget integrity, restatement', 'Warnings (restatement')
+                      .replace(' Variance on an original budget is not implemented (only the flagged-budget v2 path).', '')
+                      .replace('Commentary and the Budget_Integrity findings table are static text', 'Commentary is static text')) for a, t in sections if a != 'Budget handling']
+        sections.insert(2, ('Scope', SCOPE_DISCLOSURE + '. Forecast rows are never used.'))
     for i, (a, t) in enumerate(sections):
         r = 4+i; put(ar, r, 1, a, font=fbb, fill=gfill, al=wrap); put(ar, r, 2, t, al=wrap); ar.row_dimensions[r].height = max(34, 15*(len(t)//105+1))
     widths(ar, {'A':24,'B':120})

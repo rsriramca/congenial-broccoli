@@ -8,8 +8,12 @@ Reads the ORIGINAL synthetic dataset (read-only), recomputes every figure with p
 It does NOT modify any v1 file, does not call any AI model, and is a point-in-time snapshot: re-running it is a manual step (no live refresh).
 Output is deterministic (no timestamp), so identical input gives byte-identical output.
 """
-import argparse, hashlib, html, json, os
+import argparse, hashlib, html, json, os, sys
 import pandas as pd
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from mis_engine import validate_budget, SCOPE_DISCLOSURE      # one definition of "usable budget sheet" and of the approved scope sentence
+
+class DashboardInputError(Exception): pass
 
 LAKH = 1e5
 def sha256(p): return hashlib.sha256(open(p, 'rb').read()).hexdigest()
@@ -43,8 +47,12 @@ def compute(src):
     out['products'] = dim('Product_Name', lambda g: dict(regions=sorted(g.Region.unique()), category=g.Category.iloc[0]))
     out['overlap'] = dict(max_regions_per_product=int(a.groupby('Product_Name').Region.nunique().max()), max_products_per_region=int(a.groupby('Region').Product_Name.nunique().max()),
                           n_regions=int(a.Region.nunique()), n_products=int(a.Product_Name.nunique()))
-    # original budget comparability (diagnostic only - no variance is computed or shown)
-    b = x['Sales_Budget']; am = set(a.Month.unique()); cov = set(zip(a.Region, a.Category))
+    # original budget comparability (diagnostic only - no variance is computed or shown).
+    # Budget is OPTIONAL: only a MISSING sheet means actuals-only. A sheet that is present but empty/malformed is an error, never "absent".
+    if 'Sales_Budget' not in x: return out
+    b = x['Sales_Budget']; probs = validate_budget(b, cal, check_duplicates=True)
+    if probs: raise DashboardInputError('; '.join(probs))
+    am = set(a.Month.unique()); cov = set(zip(a.Region, a.Category))
     bm = b[b.Month.isin(am)]; inc = bm[[(r, c) in cov for r, c in zip(bm.Region, bm.Category)]]
     out['budget'] = dict(ratio_vs_actual=float(bm.Revenue_Budget_INR.sum() / a.Net_Revenue_INR.sum()), ratio_in_scope=float(inc.Revenue_Budget_INR.sum() / a.Net_Revenue_INR.sum()),
                          share_in_cells_without_sales=float(1 - inc.Revenue_Budget_INR.sum() / bm.Revenue_Budget_INR.sum()),
@@ -166,7 +174,7 @@ footer{color:var(--ink2);font-size:12.5px;margin-top:24px}
 
 def render(d):
     mo = d['monthly']; labels = [m['month'] for m in mo]; yc, yp, ch = d['ytd_current'], d['ytd_prior'], d['ytd_change']; Y, M = d['current_year'], d['ytd_through_month']
-    bud = d['budget']; ov = d['overlap']; last = mo[-1]; per = f'Jan-{["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][M - 1]}'
+    bud = d.get('budget'); ov = d['overlap']; last = mo[-1]; per = f'Jan-{["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][M - 1]}'
     kp = lambda l, v, dl, c='': f'<div class="kpi {c}"><div class="l">{E(l)}</div><div class="v">{v}</div><div class="d">{dl}</div></div>'
     kpis = ''.join([kp(f'YTD net revenue {Y} ({per})', f'INR {lk(yc["revenue"])} lakh', f'{sg(ch["revenue"])} vs prior-year YTD INR {lk(yp["revenue"])} lakh'),
                     kp(f'YTD gross profit {Y}', f'INR {lk(yc["gp"])} lakh', f'{sg(ch["gp"])} vs INR {lk(yp["gp"])} lakh', 'g'),
@@ -176,10 +184,13 @@ def render(d):
             f'<p>The original <code>Sales_Budget</code> is about <b>{bud["ratio_vs_actual"]:.1f}x</b> actual net revenue for the same months, and <b>{pct(bud["share_in_cells_without_sales"], 0)}</b> of it sits in '
             f'Region x Category cells that have no sales at all ({bud["cells_without_sales"]} of {bud["cells_total"]} cells). The cause is <b>unresolved</b>. '
             f'<b>This dashboard therefore shows no budget-vs-actual variance.</b> Any variance in the v1 workbook\'s <code>Budget_v2_Synthetic</code> / <code>Budget_vs_Actual_v2</code> sheets is <b>illustrative only</b> '
-            f'(calibrated to prior-year actuals, not an approved budget) and must not be used for performance assessment.</p></div>')
+            f'(calibrated to prior-year actuals, not an approved budget) and must not be used for performance assessment.</p></div>') if bud else ''
     scope = (f'<div class="note"><b>Scope.</b> Synthetic data only (fictional company). Actuals only through {E(d["as_of"])}; forecast months excluded. Net revenue excludes GST, returns, rebates and intercompany. '
              f'YTD = calendar months 1-{M} of {Y} versus the same months of {Y - 1} (the source calendar has no separate fiscal year; calendar-year YTD is an assumption). '
              f'Static snapshot rebuilt manually: <b>no live refresh, no autonomous publishing</b>.</div>')
+    if not bud: scope = scope.replace('</div>', f' <b>{SCOPE_DISCLOSURE}</b>.</div>', 1)
+    budsec = (f'<section class="card"><h2>Budget comparability (no variance shown)</h2><p>Original budget / actual net revenue (same months): <b>{bud["ratio_vs_actual"]:.1f}x</b>; {bud["ratio_in_scope"]:.1f}x on the cells that do have sales. {pct(bud["share_in_cells_without_sales"], 0)} of budget is in cells with no sales. Cause unresolved; the original budget is unchanged in the source and the v1 documents.\n'
+              f'Budget variance is intentionally <b>not</b> calculated here. See <code>Budget_Integrity_Report.md</code>.</p></section>') if bud else ''
     trend1 = stacked_svg(mo)
     gmv = [m['gm'] for m in mo]; lo, hi = min(gmv), max(gmv); ymin, ymax = nice_ticks(lo - 0.003, hi + 0.003, 5)[0], nice_ticks(lo - 0.003, hi + 0.003, 5)[-1]
     trend2 = line_svg(labels, [('Gross margin', 's3', gmv)], ymin, ymax, lambda v: pct(v, 1), yname='Monthly gross margin percent', plabels=True)
@@ -199,9 +210,13 @@ def render(d):
                f'and each region carries only {ov["max_products_per_region"]} of the {ov["n_products"]} products. A region\'s result is therefore its two products\' result, and a product\'s result is its region\'s. '
                f'The two views are <b>confounded</b>: do not read a regional difference as a regional effect, or a product difference as a product effect. The data cannot separate them.</div>')
     legend_rg = '<div class="legend"><span><i class="solid"></i>Column = net revenue, INR lakh (label above); white figure inside = gross margin %. Actuals to ' + E(d['as_of']) + '</span></div>'
+    if bud: rcmd = ('python src/build_dashboard.py --input data/source/Nova_CFO_MIS_Complete_Synthetic_Dataset.xlsx --out outputs/v2\n'
+                    'python tests/test_dashboard.py          # reconciliation checks')
+    else: rcmd = ('python src/build_dashboard.py --input &lt;your actuals-only copy of the dataset&gt; --out outputs/v2-actuals\n'
+                  'python tests/test_reconciliation.py    # source and code integrity checks\n'
+                  '# Never point --out at outputs/v2 (the other dashboard) and never edit the original source file.')
     refresh = f"""<pre>pip install pandas numpy openpyxl
-python src/build_dashboard.py --input data/source/Nova_CFO_MIS_Complete_Synthetic_Dataset.xlsx --out outputs/v2
-python tests/test_dashboard.py          # reconciliation checks</pre>
+{rcmd}</pre>
 <p>To use a newer synthetic extract: place it under <code>data/</code>, first build and review the v1 MIS candidate with <code>python run_mis.py run</code> (human approval remains separate), then rerun the commands above on that file. See <code>docs/DASHBOARD_V2.md</code>.</p>"""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nova FP&A Dashboard v2</title><style>{CSS}</style></head><body><header class="hero"><div class="in"><h1>Nova Consumer Products - Executive FP&amp;A Dashboard</h1>
 <p class="sub">Actuals to {E(d["as_of"])} &middot; INR &middot; built from the v1 synthetic source data</p>
@@ -215,15 +230,16 @@ python tests/test_dashboard.py          # reconciliation checks</pre>
 <section class="card"><h2>YTD {Y} ({per}) versus prior-year YTD</h2><div class="legend"><span><i class="solid"></i>{Y} YTD</span><span><i class="hollow"></i>{Y - 1} YTD (same months)</span></div><p class="sub">INR lakh. Revenue {sg(ch["revenue"])}, gross profit {sg(ch["gp"])}, margin {ch["gm_pp"]:+.1f} pp. Differences are small and this is one synthetic series; no cause can be inferred from the data.</p>{ybars}<div class="scroll">{ytab}</div></section>
 <section class="card"><h2>Region view</h2>{overlap}{legend_rg}{rb}{rt}</section>
 <section class="card"><h2>Product view</h2>{overlap}{legend_rg}{pb}{pt}</section>
-<section class="card"><h2>Budget comparability (no variance shown)</h2><p>Original budget / actual net revenue (same months): <b>{bud["ratio_vs_actual"]:.1f}x</b>; {bud["ratio_in_scope"]:.1f}x on the cells that do have sales. {pct(bud["share_in_cells_without_sales"], 0)} of budget is in cells with no sales. Cause unresolved; the original budget is unchanged in the source and the v1 documents.
-Budget variance is intentionally <b>not</b> calculated here. See <code>Budget_Integrity_Report.md</code>.</p></section>
+{budsec}
 <section class="card"><h2>How to refresh (manual)</h2>{refresh}</section>
 <footer>Source file <code>{E(d["source_file"])}</code> SHA-256 <code>{d["source_sha256"][:16]}...</code>. Recomputed in pandas from the source; reconciled to the v1 MIS workbook by <code>tests/test_dashboard.py</code> (LibreOffice-calculated values; not tested in Microsoft Excel Desktop). Synthetic, non-sensitive data. Not live, not autonomous, not production-ready.</footer>
 </main></body></html>"""
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--input', required=True); ap.add_argument('--out', default='outputs/v2'); a = ap.parse_args()
-    d = compute(a.input); os.makedirs(a.out, exist_ok=True)
+    try: d = compute(a.input)
+    except DashboardInputError as e: print('ERROR:', e, file=sys.stderr); sys.exit(2)     # nothing is written on bad input
+    os.makedirs(a.out, exist_ok=True)
     json.dump(d, open(os.path.join(a.out, 'dashboard_data.json'), 'w', newline='\n'), indent=1, sort_keys=True)
     open(os.path.join(a.out, 'Nova_FPA_Dashboard.html'), 'w', encoding='utf-8', newline='\n').write(render(d))   # LF on every OS (keeps output byte-identical)
     print(f'wrote {a.out}/Nova_FPA_Dashboard.html and dashboard_data.json (as of {d["as_of"]})')
